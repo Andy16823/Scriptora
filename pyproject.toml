@@ -6,6 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "skriptora"
 version = "0.1.0"
 description = "Eine lokale Markdown-App fuer wissenschaftliche Mitschriften"
+license = {file = "LICENSE"}
 requires-python = ">=3.10"
 dependencies = [
     "PySide6>=6.8,<7",

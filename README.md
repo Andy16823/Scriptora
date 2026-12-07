@@ -4,6 +4,11 @@ A small, local desktop app for study notes with Markdown, mathematical formulas,
 images, a preview, PDF export, and notebook backup. Notes are ordinary files on your
 computer; no account or cloud service is required.
 
+## License
+
+Skriptora is licensed under the [GNU General Public License, version 3 only](LICENSE).
+Bundled third-party components retain their own licenses, linked below.
+
 ## Getting started
 
 You need Python 3.10 or newer with `pip` and the `venv` module. The Python command
