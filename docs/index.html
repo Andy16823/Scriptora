@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Skriptora is a lightweight, open-source workspace for academic notes, Markdown and mathematical notation.">
+  <meta name="theme-color" content="#111016">
+  <title>Skriptora — Your knowledge. One foundation.</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="config.js"></script>
+  <script defer src="site.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="#top" aria-label="Skriptora home">
+        <img src="favicon.svg" alt="" width="34" height="34">
+        <span>skriptora<span class="brand-dot">.</span></span>
+      </a>
+      <nav class="navigation" aria-label="Main navigation">
+        <a href="#features">Features</a>
+        <a href="#editor">The editor</a>
+        <a href="#story">Our story</a>
+        <a href="#support">Support</a>
+      </nav>
+      <a class="header-link" data-link="github" aria-disabled="true">GitHub <span aria-hidden="true">↗</span></a>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero container" id="top">
+      <div class="hero-copy">
+        <p class="eyebrow"><span class="status-dot"></span> OPEN SOURCE. OPEN MINDS.</p>
+        <h1>Your knowledge.<br><em>One foundation.</em></h1>
+        <p class="hero-description">A lightweight, open-source knowledge workspace for learning, thinking and documenting.</p>
+        <div class="actions">
+          <a class="button button-primary" data-link="download" aria-disabled="true">Download source <span aria-hidden="true">↓</span></a>
+          <a class="button button-secondary" data-link="github" aria-disabled="true">View on GitHub <span aria-hidden="true">↗</span></a>
+        </div>
+        <p class="hero-note">Free &amp; open source <span>·</span> Your notes stay yours</p>
+        <noscript><p class="notice">Enable JavaScript to use the configurable external links on this page.</p></noscript>
+      </div>
+
+      <figure class="product-frame">
+        <div class="frame-bar"><span class="frame-dots" aria-hidden="true"><i></i><i></i><i></i></span><span>SKRIPTORA / WORKSPACE</span><span>✳</span></div>
+        <img src="skriptora-editor.png" alt="Skriptora showing a Markdown note about derivatives alongside its mathematical preview." width="1350" height="800">
+        <figcaption><span>01 / A SPACE TO THINK</span><span>YOUR NOTES, IN PLAIN MARKDOWN</span></figcaption>
+      </figure>
+      <div class="hero-bottom"><span>MADE FOR CURIOUS MINDS</span><span>SCROLL TO EXPLORE <span aria-hidden="true">↓</span></span></div>
+    </section>
+
+    <section class="section features" id="features" aria-labelledby="features-heading">
+      <div class="container">
+        <div class="section-intro">
+          <div><p class="eyebrow">01 / THE ESSENTIALS</p><h2 id="features-heading">A little more focus.<br><em>A lot more clarity.</em></h2></div>
+          <p>Good ideas deserve a quiet place to grow. Skriptora brings the essentials together, without getting in your way.</p>
+        </div>
+        <div class="feature-grid">
+          <article class="feature-card"><span class="feature-number">01</span><div class="feature-icon" aria-hidden="true">✎</div><h3>Academic note-taking</h3><p>Write lecture notes, technical documentation and personal thoughts in a simple Markdown workspace.</p><span class="feature-tag">WRITE YOUR WAY</span></article>
+          <article class="feature-card"><span class="feature-number">02</span><div class="feature-icon math-icon" aria-hidden="true">∑</div><h3>LaTeX &amp; mathematics</h3><p>Use mathematical notation and equations in your notes, with a rendered preview alongside your writing.</p><span class="feature-tag">MADE FOR LEARNING</span></article>
+          <article class="feature-card"><span class="feature-number">03</span><div class="feature-icon" aria-hidden="true">↗</div><h3>Lightweight by design</h3><p>Built with a focus on a straightforward, resource-conscious writing experience, including on less powerful hardware.</p><span class="feature-tag">THOUGHTFULLY SIMPLE</span></article>
+          <article class="feature-card"><span class="feature-number">04</span><div class="feature-icon" aria-hidden="true">▤</div><h3>Structured knowledge</h3><p>Keep Markdown pages and PDFs together in a notebook folder. Your files stay accessible on your computer.</p><span class="feature-tag">YOURS TO KEEP</span></article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section editor-section" id="editor" aria-labelledby="editor-heading">
+      <div class="container editor-layout">
+        <div class="editor-copy">
+          <p class="eyebrow">02 / THE EDITOR</p>
+          <h2 id="editor-heading">From first thought<br><em>to final formula.</em></h2>
+          <p>Keep your source and your thinking side by side. Write in Markdown, add mathematical notation with LaTeX, and see the result in the preview.</p>
+          <ul class="check-list">
+            <li>Markdown and LaTeX syntax highlighting</li>
+            <li>Live preview with rendered mathematics</li>
+            <li>Export notes as PDF or back up a notebook as ZIP</li>
+          </ul>
+          <p class="small-note">Mathematical LaTeX is supported; complete LaTeX documents and every package are not.</p>
+        </div>
+        <div class="note-example" aria-label="Example Markdown note">
+          <div class="note-top"><span>AN EXAMPLE NOTE</span><span>MARKDOWN + LATEX</span></div>
+          <p class="note-comment"># Calculus / 01</p>
+          <h3>The derivative</h3>
+          <p>The derivative describes how a function changes at a given point.</p>
+          <div class="equation" aria-label="The derivative of x squared equals two x">d<span class="fraction"><span>x²</span><span>dx</span></span> = 2x</div>
+          <div class="note-rule"></div>
+          <p class="note-comment">A small idea, written down.<br>A foundation for what comes next.</p>
+          <span class="note-corner" aria-hidden="true">✳</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="section open-source" id="open-source" aria-labelledby="open-heading">
+      <div class="container open-inner">
+        <div class="open-mark" aria-hidden="true"><span>✳</span><small>OPEN<br>BY DESIGN</small></div>
+        <div>
+          <p class="eyebrow">03 / BUILT IN THE OPEN</p>
+          <h2 id="open-heading">Open source <em>by design.</em></h2>
+          <p>Skriptora is published under the GNU General Public License (GPL). Its source code is publicly available, allowing everyone to inspect, modify and contribute to the project in accordance with the license.</p>
+          <p>I believe that tools for learning and knowledge management should remain accessible. That's why Skriptora is intended to be free and open source.</p>
+          <a class="text-link" data-link="github" aria-disabled="true">Explore the repository <span aria-hidden="true">↗</span></a>
+        </div>
+      </div>
+    </section>
+
+    <section class="section story-section" id="story" aria-labelledby="story-heading">
+      <div class="container story-layout">
+        <div class="story-heading"><p class="eyebrow">04 / BEHIND THE PROJECT</p><h2 id="story-heading">A personal project<br><em>with a personal purpose.</em></h2><div class="story-decoration" aria-hidden="true">“</div></div>
+        <div class="story-body">
+          <p class="story-lead">Skriptora started as a personal project during my Computer Science studies.</p>
+          <p>Computer Science has always been more than just a subject to me. It's a passion. I genuinely enjoy programming, exploring new technologies and building software. I could have developed Skriptora entirely on my own, and under different circumstances, I probably would have.</p>
+          <p>However, starting my studies changed how I value my time. Studying Computer Science requires a considerable amount of dedication, and my time has become more valuable than ever. I made a conscious decision to invest that time in learning, understanding and deepening my knowledge rather than spending countless hours implementing every aspect of a software project myself.</p>
+          <p>That's why I chose to use AI-assisted development to bring Skriptora to life. Not because I lack the ability or interest to write code, but because I wanted to focus on what matters most to me right now: my education.</p>
+          <p>Skriptora is the result of that decision – a project born from a personal need, built with the help of modern tools and driven by a genuine passion for Computer Science.</p>
+          <span class="story-signature">A NOTE FROM THE DEVELOPER <span aria-hidden="true">↗</span></span>
+        </div>
+      </div>
+    </section>
+
+    <section class="section support-section" id="support" aria-labelledby="support-heading">
+      <div class="container support-box">
+        <div class="support-art" aria-hidden="true"><span>✳</span><small>GROWING<br>TOGETHER</small></div>
+        <div class="support-copy">
+          <p class="eyebrow">05 / SUPPORT THE JOURNEY</p>
+          <h2 id="support-heading">Support the project.<br><em>Support education.</em></h2>
+          <p>Skriptora is free to use and will remain open source under the GNU General Public License.</p>
+          <p>If you enjoy using Skriptora and would like to support its continued development, you can make a voluntary donation.</p>
+          <p>Every donation goes directly towards my education, helping me cover university tuition fees and other study-related expenses. Your support helps me dedicate more time to my studies while continuing to maintain and improve Skriptora.</p>
+          <p>Thank you for being part of this journey.</p>
+          <a class="button button-primary" data-link="donation" data-available-label="Support Skriptora ↗" aria-disabled="true">Donation link coming soon</a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-main">
+        <div><a class="brand" href="#top"><img src="favicon.svg" alt="" width="34" height="34"><span>skriptora<span class="brand-dot">.</span></span></a><p>A quieter space for your<br>brightest ideas.</p></div>
+        <div class="footer-links"><div><h2>PROJECT</h2><a data-link="github" aria-disabled="true">GitHub</a><a data-link="download" aria-disabled="true">Download source</a><a data-link="license" aria-disabled="true">License (GPL-3.0)</a></div><div><h2>INFORMATION</h2><a data-link="donation" data-available-label="Donation" aria-disabled="true">Donation (coming soon)</a><a data-link="imprint" data-available-label="Imprint" aria-disabled="true">Imprint (coming soon)</a><a data-link="privacy" data-available-label="Privacy" aria-disabled="true">Privacy (coming soon)</a></div></div>
+      </div>
+      <div class="footer-bottom"><span>SKRIPTORA — BUILT TO SUPPORT LEARNING, SHAPED BY LEARNING.</span><a href="#top">BACK TO TOP ↑</a></div>
+    </div>
+  </footer>
+</body>
+</html>

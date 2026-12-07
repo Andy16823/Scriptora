@@ -9,6 +9,17 @@ computer; no account or cloud service is required.
 Skriptora is licensed under the [GNU General Public License, version 3 only](LICENSE).
 Bundled third-party components retain their own licenses, linked below.
 
+## Project website
+
+The static website is in [`docs/`](docs/). To publish it with GitHub Pages,
+push the directory to GitHub, then select **Settings → Pages → Deploy from a
+branch**, choose `main` and the `/docs` folder, and save. Edit
+[`docs/config.js`](docs/config.js) to configure the repository, source download,
+license, donation, imprint, and privacy URLs. Empty links are shown as unavailable
+until configured. Review the imprint and privacy notice for accuracy and legal
+requirements before publishing and whenever the site's services change. The download
+link currently provides a source ZIP, not an installer.
+
 ## Getting started
 
 You need Python 3.10 or newer with `pip` and the `venv` module. The Python command
