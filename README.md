@@ -47,8 +47,11 @@ another operating system, recreate `.venv` for that system.
 2. Select **+ Page** to create a page and write in the editor. Markdown and LaTeX
    are highlighted. The preview on the right roughly follows the editor position
    while editing and scrolling; you can also scroll the preview independently.
+   Use **Hide preview** or **View → Show preview** (`Ctrl+Shift+P`) to hide or
+   restore it.
 3. **Insert image** copies an image to the notebook's `assets` folder and inserts
-   a Markdown reference at the cursor.
+   a relative Markdown reference at the cursor, so the image remains available
+   when the notebook is exported as ZIP and extracted elsewhere.
 4. **Export as PDF** exports the current editor contents, including formulas and
    images, to A4 pages with 20 mm margins. `Ctrl+S` saves immediately; otherwise
    the page is saved automatically after a short pause.

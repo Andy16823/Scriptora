@@ -50,6 +50,10 @@ class MainWindow(QMainWindow):
         self.dirty = False
         self.print_view: QWebEngineView | None = None
         self.setWindowTitle("Skriptora")
+        icon_path = Path(__file__).parent / "icons" / "skriptora.svg"
+        if not icon_path.is_file():
+            raise FileNotFoundError(f"Icon not found: {icon_path}")
+        self.setWindowIcon(QIcon(str(icon_path)))
         self.resize(1350, 800)
         self.setStyleSheet(DARK_THEME)
         self._build_ui()
@@ -98,6 +102,10 @@ class MainWindow(QMainWindow):
         self.duplicate_action = self._action("Duplicate", lambda: self.duplicate_document(self.current_pdf or self.current_page))
         self.delete_action = self._action("Move to trash …", lambda: self.delete_document(self.current_pdf or self.current_page))
         self.refresh_action = self._action("Refresh file list", self.refresh_documents, "F5")
+        self.preview_action = QAction("Show preview", self)
+        self.preview_action.setCheckable(True)
+        self.preview_action.setChecked(True)
+        self.preview_action.setShortcut(QKeySequence("Ctrl+Shift+P"))
         file_menu = self.menuBar().addMenu("File")
         file_menu.addAction(self.new_notebook_action)
         file_menu.addAction(self.open_notebook_action)
@@ -118,6 +126,8 @@ class MainWindow(QMainWindow):
         file_menu.addAction(self._action("Quit", self.close))
         insert_menu = self.menuBar().addMenu("Insert")
         insert_menu.addAction(self.image_action)
+        view_menu = self.menuBar().addMenu("View")
+        view_menu.addAction(self.preview_action)
 
         toolbar = QToolBar("Tools", self)
         toolbar.setMovable(False)
@@ -175,7 +185,13 @@ class MainWindow(QMainWindow):
         editor_label = QLabel("EDITOR  /  MARKDOWN")
         editor_label.setObjectName("paneLabel")
         editor_label.setFixedHeight(36)
-        editor_layout.addWidget(editor_label)
+        editor_header = QHBoxLayout()
+        editor_header.addWidget(editor_label, 1)
+        self.preview_button = QPushButton("Hide preview")
+        self.preview_button.setToolTip("Show or hide preview (Ctrl+Shift+P)")
+        self.preview_button.clicked.connect(self.preview_action.trigger)
+        editor_header.addWidget(self.preview_button)
+        editor_layout.addLayout(editor_header)
         self.editor = QPlainTextEdit()
         self.highlighter = MarkdownHighlighter(self.editor.document())
         self.editor.setPlaceholderText("Select a page on the left or create a new page.")
@@ -183,8 +199,8 @@ class MainWindow(QMainWindow):
         self.editor.verticalScrollBar().valueChanged.connect(self._sync_preview)
         editor_layout.addWidget(self.editor, 1)
         columns.addWidget(editor_pane)
-        preview_pane = QWidget()
-        preview_layout = QVBoxLayout(preview_pane)
+        self.preview_pane = QWidget()
+        preview_layout = QVBoxLayout(self.preview_pane)
         preview_layout.setContentsMargins(0, 0, 0, 0)
         preview_layout.setSpacing(0)
         preview_label = QLabel("PREVIEW")
@@ -194,7 +210,8 @@ class MainWindow(QMainWindow):
         self.preview = self._new_web_view()
         self.preview.loadFinished.connect(self._preview_loaded)
         preview_layout.addWidget(self.preview, 1)
-        columns.addWidget(preview_pane)
+        columns.addWidget(self.preview_pane)
+        self.preview_action.toggled.connect(self._set_preview_visible)
         columns.setSizes([500, 500])
         self.document_stack = QStackedWidget()
         self.document_stack.addWidget(columns)
@@ -222,6 +239,10 @@ class MainWindow(QMainWindow):
         layout.addWidget(content)
         layout.setSizes([260, 1090])
         self.setCentralWidget(layout)
+
+    def _set_preview_visible(self, visible: bool) -> None:
+        self.preview_pane.setVisible(visible)
+        self.preview_button.setText("Hide preview" if visible else "Show preview")
 
     def _new_web_view(self) -> QWebEngineView:
         view = QWebEngineView(self)

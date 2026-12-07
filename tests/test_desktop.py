@@ -308,6 +308,34 @@ class DesktopTests(unittest.TestCase):
             self.assertEqual((notebook / "B Copy.md").read_bytes(), second.read_bytes())
             window.close()
 
+    def test_preview_can_be_hidden_and_restored(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            store = NoteStore(root)
+            notebook = store.create_notebook("Notebook")
+            page = store.create_page(notebook, "Note")
+            window = MainWindow()
+            window.show()
+            self.assertTrue(window.open_notebook_path(notebook))
+            window._select_path(page)
+            self.assertTrue(window.preview_action.isChecked())
+            self.assertFalse(window.preview_pane.isHidden())
+
+            window.preview_button.click()
+            self.assertFalse(window.preview_action.isChecked())
+            self.assertTrue(window.preview_pane.isHidden())
+            self.assertEqual(window.preview_button.text(), "Show preview")
+            window.editor.setPlainText("# Updated while hidden")
+            window.preview_timer.stop()
+            self.assertEqual(self.wait_for(window.preview.loadFinished, window.update_preview), [True])
+
+            window.preview_action.trigger()
+            self.assertTrue(window.preview_action.isChecked())
+            self.assertFalse(window.preview_pane.isHidden())
+            self.assertEqual(window.preview_button.text(), "Hide preview")
+            self.assertIn("Updated while hidden", self.javascript(window.preview, "document.body.textContent"))
+            window.close()
+
     def test_preview_follows_editor_after_render_and_math(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -351,6 +379,15 @@ class DesktopTests(unittest.TestCase):
             self.assertGreater(after["scroll"], 500)
             self.assertLess(abs(after["anchor"]), 150)
             window.close()
+
+    def test_window_icon_matches_website_logo(self):
+        window = MainWindow()
+        icon = window.windowIcon().pixmap(QSize(64, 64))
+        website_logo = Path(__file__).resolve().parent.parent / "docs" / "favicon.svg"
+        expected = QIcon(str(website_logo)).pixmap(QSize(64, 64))
+        self.assertFalse(icon.isNull())
+        self.assertEqual(icon.toImage(), expected.toImage())
+        window.close()
 
     def test_icon_toolbar_keeps_actions_and_tooltips(self):
         window = MainWindow()
@@ -427,6 +464,20 @@ class DesktopTests(unittest.TestCase):
             ), "Das eingefügte Bild fehlt im PDF")
             document.close()
             del document
+            archive_path = root / "notebook.zip"
+            with patch.object(QFileDialog, "getSaveFileName", return_value=(str(archive_path), "")):
+                window.export_notebook()
+            restored = root / "restored"
+            with ZipFile(archive_path) as archive:
+                self.assertEqual(archive.read("assets/bild mit leerzeichen.png"), image.read_bytes())
+                self.assertIn("assets/bild%20mit%20leerzeichen.png", archive.read("Integral.md").decode("utf-8"))
+                archive.extractall(restored)
+            self.assertTrue(window.open_notebook_path(restored))
+            window._select_path(restored / "Integral.md")
+            window.preview_timer.stop()
+            self.assertEqual(self.wait_for(window.preview.loadFinished, window.update_preview), [True])
+            self.wait_for_math(window.preview)
+            self.assertEqual(self.javascript(window.preview, "document.querySelector('img').naturalWidth"), 10)
             window.close()
 
     def test_multiline_matrix_in_preview_and_pdf(self):
