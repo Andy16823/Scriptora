@@ -1,0 +1,1 @@
+"""Eine lokal gespeicherte Notizsammlung."""
