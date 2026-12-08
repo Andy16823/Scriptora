@@ -320,11 +320,13 @@ class DesktopTests(unittest.TestCase):
             window._select_path(page)
             self.assertTrue(window.preview_action.isChecked())
             self.assertFalse(window.preview_pane.isHidden())
+            view_menu = next(action.menu() for action in window.menuBar().actions() if action.text() == "View")
+            self.assertIn(window.preview_action, view_menu.actions())
+            self.assertEqual(window.preview_action.shortcut(), QKeySequence("Ctrl+Shift+P"))
 
-            window.preview_button.click()
+            window.preview_action.trigger()
             self.assertFalse(window.preview_action.isChecked())
             self.assertTrue(window.preview_pane.isHidden())
-            self.assertEqual(window.preview_button.text(), "Show preview")
             window.editor.setPlainText("# Updated while hidden")
             window.preview_timer.stop()
             self.assertEqual(self.wait_for(window.preview.loadFinished, window.update_preview), [True])
@@ -332,7 +334,6 @@ class DesktopTests(unittest.TestCase):
             window.preview_action.trigger()
             self.assertTrue(window.preview_action.isChecked())
             self.assertFalse(window.preview_pane.isHidden())
-            self.assertEqual(window.preview_button.text(), "Hide preview")
             self.assertIn("Updated while hidden", self.javascript(window.preview, "document.body.textContent"))
             window.close()
 

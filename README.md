@@ -20,6 +20,11 @@ until configured. Review the imprint and privacy notice for accuracy and legal
 requirements before publishing and whenever the site's services change. The download
 link currently provides a source ZIP, not an installer.
 
+GitHub Actions builds Windows, Linux, and macOS packages on every push to `main`;
+find them under the run's **Artifacts** on the repository's Actions page. Pushing
+a version tag such as `v0.1.0` builds the same packages and creates a draft GitHub
+Release, which you can review and publish when ready.
+
 ## Getting started
 
 You need Python 3.10 or newer with `pip` and the `venv` module. The Python command
@@ -47,8 +52,7 @@ another operating system, recreate `.venv` for that system.
 2. Select **+ Page** to create a page and write in the editor. Markdown and LaTeX
    are highlighted. The preview on the right roughly follows the editor position
    while editing and scrolling; you can also scroll the preview independently.
-   Use **Hide preview** or **View → Show preview** (`Ctrl+Shift+P`) to hide or
-   restore it.
+   Use **View → Show preview** (`Ctrl+Shift+P`) to hide or restore it.
 3. **Insert image** copies an image to the notebook's `assets` folder and inserts
    a relative Markdown reference at the cursor, so the image remains available
    when the notebook is exported as ZIP and extracted elsewhere.

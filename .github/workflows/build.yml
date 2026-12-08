@@ -1,0 +1,101 @@
+name: Build application
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: windows-x64
+            data_separator: ";"
+          - os: ubuntu-latest
+            target: linux-x64
+            data_separator: ":"
+          - os: macos-latest
+            target: macos
+            data_separator: ":"
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install application and packager
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install . pyinstaller
+
+      - name: Package application
+        run: >-
+          pyinstaller --noconfirm --clean --windowed --name Skriptora
+          --paths .
+          --collect-all PySide6
+          --collect-all markdown_it
+          --collect-all mdit_py_plugins
+          --add-data "skriptora/icons${{ matrix.data_separator }}skriptora/icons"
+          --add-data "skriptora/vendor${{ matrix.data_separator }}skriptora/vendor"
+          --add-data "skriptora/mathjax_loader.js${{ matrix.data_separator }}skriptora"
+          --add-data "skriptora/preview_sync.js${{ matrix.data_separator }}skriptora"
+          skriptora/__main__.py
+
+      - name: Archive Windows package
+        if: runner.os == 'Windows'
+        run: Compress-Archive -Path dist\Skriptora -DestinationPath dist\Skriptora-windows-x64.zip
+
+      - name: Archive Linux package
+        if: runner.os == 'Linux'
+        run: tar -czf dist/Skriptora-linux-x64.tar.gz -C dist Skriptora
+
+      - name: Archive macOS package
+        if: runner.os == 'macOS'
+        run: ditto -c -k --sequesterRsrc --keepParent dist/Skriptora.app dist/Skriptora-macos.zip
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Skriptora-${{ matrix.target }}
+          path: dist/Skriptora-${{ matrix.target }}.*
+          if-no-files-found: error
+
+  draft-release:
+    name: Create draft release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download platform packages
+        uses: actions/download-artifact@v4
+        with:
+          pattern: Skriptora-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Create draft GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          generate_release_notes: true
+          files: release-assets/*
+          fail_on_unmatched_files: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

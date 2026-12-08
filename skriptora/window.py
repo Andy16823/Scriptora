@@ -185,13 +185,7 @@ class MainWindow(QMainWindow):
         editor_label = QLabel("EDITOR  /  MARKDOWN")
         editor_label.setObjectName("paneLabel")
         editor_label.setFixedHeight(36)
-        editor_header = QHBoxLayout()
-        editor_header.addWidget(editor_label, 1)
-        self.preview_button = QPushButton("Hide preview")
-        self.preview_button.setToolTip("Show or hide preview (Ctrl+Shift+P)")
-        self.preview_button.clicked.connect(self.preview_action.trigger)
-        editor_header.addWidget(self.preview_button)
-        editor_layout.addLayout(editor_header)
+        editor_layout.addWidget(editor_label)
         self.editor = QPlainTextEdit()
         self.highlighter = MarkdownHighlighter(self.editor.document())
         self.editor.setPlaceholderText("Select a page on the left or create a new page.")
@@ -211,7 +205,7 @@ class MainWindow(QMainWindow):
         self.preview.loadFinished.connect(self._preview_loaded)
         preview_layout.addWidget(self.preview, 1)
         columns.addWidget(self.preview_pane)
-        self.preview_action.toggled.connect(self._set_preview_visible)
+        self.preview_action.toggled.connect(self.preview_pane.setVisible)
         columns.setSizes([500, 500])
         self.document_stack = QStackedWidget()
         self.document_stack.addWidget(columns)
@@ -239,10 +233,6 @@ class MainWindow(QMainWindow):
         layout.addWidget(content)
         layout.setSizes([260, 1090])
         self.setCentralWidget(layout)
-
-    def _set_preview_visible(self, visible: bool) -> None:
-        self.preview_pane.setVisible(visible)
-        self.preview_button.setText("Hide preview" if visible else "Show preview")
 
     def _new_web_view(self) -> QWebEngineView:
         view = QWebEngineView(self)
