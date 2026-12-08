@@ -1,4 +1,5 @@
 import json
+import shutil
 import tempfile
 import unittest
 from itertools import chain
@@ -11,6 +12,7 @@ from PySide6.QtGui import QAction, QDesktopServices, QIcon, QImage, QKeySequence
 from PySide6.QtPdf import QPdfDocument
 from PySide6.QtWidgets import QApplication, QFileDialog, QInputDialog, QMessageBox, QToolBar
 
+from skriptora.extensions import extension_directory
 from skriptora.storage import NoteStore
 from skriptora.window import MainWindow
 
@@ -25,9 +27,16 @@ class DesktopTests(unittest.TestCase):
         )
         cls.settings_patch = patch("skriptora.window.QSettings", return_value=cls.settings)
         cls.settings_patch.start()
+        cls.extensions_dir = Path(cls.settings_dir.name) / "extensions"
+        shutil.copytree(Path(__file__).resolve().parent.parent / "extensions", cls.extensions_dir)
+        cls.extensions_patch = patch(
+            "skriptora.extensions.extension_directory", return_value=cls.extensions_dir
+        )
+        cls.extensions_patch.start()
 
     @classmethod
     def tearDownClass(cls):
+        cls.extensions_patch.stop()
         cls.settings_patch.stop()
         cls.settings.sync()
         cls.settings_dir.cleanup()
@@ -91,6 +100,23 @@ class DesktopTests(unittest.TestCase):
         loop.exec()
         poll.stop()
         self.assertTrue(timeout.isActive(), "PDF-Export dauerte zu lange")
+
+    def wait_for_page_preview(self, window):
+        loop = QEventLoop()
+        poll = QTimer()
+        poll.setInterval(50)
+        poll.timeout.connect(
+            lambda: loop.quit() if window.page_preview_message.text() != "Updating PDF page layout …" else None
+        )
+        timeout = QTimer()
+        timeout.setSingleShot(True)
+        timeout.timeout.connect(loop.quit)
+        poll.start()
+        timeout.start(15000)
+        loop.exec()
+        poll.stop()
+        self.assertTrue(timeout.isActive(), "PDF-Seitenvorschau dauerte zu lange")
+        self.assertEqual(window.page_preview_message.text(), "PDF page layout")
 
     def create_pdf(self, path):
         writer = QPdfWriter(str(path))
@@ -337,6 +363,102 @@ class DesktopTests(unittest.TestCase):
             self.assertIn("Updated while hidden", self.javascript(window.preview, "document.body.textContent"))
             window.close()
 
+    def test_pdf_page_preview_matches_export_and_updates_after_edit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            store = NoteStore(root)
+            notebook = store.create_notebook("Notebook")
+            page = store.create_page(notebook, "Note")
+            window = MainWindow()
+            window.resize(1100, 650)
+            window.show()
+            self.assertTrue(window.open_notebook_path(notebook))
+            window._select_path(page)
+            source = "# Preview\n\n" + "\n\n".join(f"Paragraph {i}: some text." for i in range(60))
+            source += "\n\n$$\n\\frac{a}{b} \\\\ \\\\\n\\sqrt{x}\n$$\n\nFinal text."
+            window.editor.setPlainText(source)
+            window.page_preview_action.setChecked(True)
+            self.wait_for_page_preview(window)
+            preview = window.page_preview_document
+            self.assertIsNotNone(preview)
+            self.assertGreater(preview.pageCount(), 1)
+            pdf = root / "export.pdf"
+            with patch.object(QFileDialog, "getSaveFileName", return_value=(str(pdf), "")), \
+                    patch.object(QMessageBox, "critical") as error:
+                window.export_pdf()
+                self.wait_for_export(window)
+                error.assert_not_called()
+            exported = QPdfDocument()
+            self.assertEqual(exported.load(str(pdf)), QPdfDocument.Error.None_)
+            self.assertEqual(preview.pageCount(), exported.pageCount())
+            for index in range(preview.pageCount()):
+                self.assertEqual(preview.getAllText(index).text(), exported.getAllText(index).text())
+                self.assertEqual(preview.render(index, QSize(400, 566)), exported.render(index, QSize(400, 566)))
+            exported.close()
+            del exported
+            self.app.processEvents()
+            scroll = window.page_preview_pdf.verticalScrollBar()
+            self.assertGreater(scroll.maximum(), 0)
+            scroll.setValue(scroll.maximum() // 2)
+            previous_scroll = scroll.value()
+            window.editor.insertPlainText("New text")
+            self.wait_for_page_preview(window)
+            self.assertEqual(scroll.value(), previous_scroll)
+            self.assertIn("New text", window.page_preview_document.getAllText(0).text())
+            window.page_preview_action.setChecked(False)
+            self.assertIsNone(window.page_preview_document)
+            self.assertEqual(window.preview_stack.currentWidget(), window.preview)
+            window.close()
+
+    def test_pdf_page_preview_discards_stale_results_on_page_switch(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            store = NoteStore(root)
+            notebook = store.create_notebook("Notebook")
+            first = store.create_page(notebook, "First")
+            second = store.create_page(notebook, "Second")
+            window = MainWindow()
+            self.assertTrue(window.open_notebook_path(notebook))
+            window._select_path(first)
+            window.page_preview_action.setChecked(True)
+            window._select_path(second)
+            self.wait_for_page_preview(window)
+            text = window.page_preview_document.getAllText(0).text()
+            self.assertIn("Second", text)
+            self.assertNotIn("First", text)
+            window._reset_document()
+            self.assertIsNone(window.page_preview_document)
+            window.close()
+
+    def test_pdf_page_preview_reports_render_failure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            store = NoteStore(root)
+            notebook = store.create_notebook("Notebook")
+            page = store.create_page(notebook, "Note")
+            window = MainWindow()
+            self.assertTrue(window.open_notebook_path(notebook))
+            window._select_path(page)
+            with patch.object(window.renderer, "render", return_value="<html><body>No math loader</body></html>"):
+                window.page_preview_action.setChecked(True)
+                loop = QEventLoop()
+                timer = QTimer()
+                timer.setInterval(50)
+                timer.timeout.connect(
+                    lambda: loop.quit() if window.page_preview_view is None else None
+                )
+                timeout = QTimer(singleShot=True)
+                timeout.timeout.connect(loop.quit)
+                timer.start()
+                timeout.start(15000)
+                loop.exec()
+                timer.stop()
+                self.assertTrue(timeout.isActive())
+                self.assertIn("Could not create PDF page layout", window.page_preview_message.text())
+                self.assertIn("MathJax loader is missing", window.page_preview_message.text())
+            window.page_preview_action.setChecked(False)
+            window.close()
+
     def test_preview_follows_editor_after_render_and_math(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -410,6 +532,280 @@ class DesktopTests(unittest.TestCase):
             toolbar.widgetForAction(window.open_notebook_action).click()
             dialog.assert_called_once()
         window.close()
+
+    def test_extensions_load_observe_changes_and_add_menu_actions(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            extension_dir = root / "extensions"
+            extension_dir.mkdir()
+            example = extension_dir / "example"
+            example.mkdir()
+            (example / "__init__.py").write_text(
+                "events = []\n"
+                "def activate(api):\n"
+                "    api.on_editor_change(events.append)\n"
+                "    menu = next(menu for menu in api.menus() if menu.title() == 'Insert')\n"
+                "    api.add_menu_action(menu, 'Example', lambda: api.editor.insertPlainText('!'), page_required=True)\n"
+                "    api.add_menu('Example menu')\n"
+                "    from pathlib import Path\n"
+                "    api.add_toolbar_action('Example button', Path(__file__).parent / 'icon.svg', "
+                "lambda: api.editor.insertPlainText('+'), page_required=True)\n",
+                encoding="utf-8",
+            )
+            (example / "icon.svg").write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"/>', encoding="utf-8",
+            )
+            store = NoteStore(root)
+            notebook = store.create_notebook("Notebook")
+            page = store.create_page(notebook, "Note")
+            with patch("skriptora.extensions.extension_directory", return_value=extension_dir):
+                window = MainWindow()
+            insert_menu = next(menu for menu in window.extensions._extensions[-1].menus() if menu.title() == "Insert")
+            action = next(action for action in insert_menu.actions() if action.text() == "Example")
+            self.assertFalse(action.isEnabled())
+            self.assertTrue(any(menu.title() == "Example menu" for menu in window.extensions._extensions[-1].menus()))
+            self.assertTrue(window.open_notebook_path(notebook))
+            window._select_path(page)
+            self.assertTrue(action.isEnabled())
+            original_text = window.editor.toPlainText()
+            events = []
+            unsubscribe = window.extensions._extensions[-1].on_editor_change(events.append)
+            window.editor.insertPlainText("abc")
+            self.assertEqual(len(events), 1)
+            self.assertIs(events[0].editor, window.editor)
+            self.assertEqual(events[0].page, page)
+            self.assertEqual(events[0].cursor_position, window.editor.textCursor().position())
+            action.trigger()
+            self.assertEqual(window.editor.toPlainText(), "abc!" + original_text)
+            button = next(item for item in window.toolbar.actions() if item.text() == "Example button")
+            self.assertTrue(button.isEnabled())
+            button.trigger()
+            self.assertEqual(window.editor.toPlainText(), "abc!+" + original_text)
+            unsubscribe()
+            window.editor.insertPlainText("?")
+            self.assertEqual(len(events), 3)
+            window.close()
+
+    def test_failed_extension_is_reported_and_partial_contributions_removed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            extension_dir = Path(directory)
+            broken = extension_dir / "broken"
+            broken.mkdir()
+            (broken / "__init__.py").write_text(
+                "def activate(api):\n"
+                "    api.add_menu('Broken menu')\n"
+                "    from pathlib import Path\n"
+                "    api.add_toolbar_action('Broken button', Path(__file__).parent / 'icon.svg', lambda: None)\n"
+                "    api.on_editor_change(lambda event: None)\n"
+                "    raise ValueError('activation failed')\n",
+                encoding="utf-8",
+            )
+            (broken / "icon.svg").write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"/>', encoding="utf-8",
+            )
+            with patch("skriptora.extensions.extension_directory", return_value=extension_dir), \
+                    patch.object(MainWindow, "_error") as error:
+                window = MainWindow()
+            error.assert_called_once()
+            self.assertIn("activation failed", str(error.call_args.args[1]))
+            self.assertNotIn("Broken menu", [action.text() for action in window.menuBar().actions()])
+            self.assertNotIn("Broken button", [action.text() for action in window.toolbar.actions()])
+            self.assertEqual(len(window.extensions._extensions), 0)
+            window.close()
+
+    def test_extensions_can_be_loaded_at_runtime_without_reactivation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            extension_dir = Path(directory) / "extensions"
+            extension_dir.mkdir()
+            with patch("skriptora.extensions.extension_directory", return_value=extension_dir):
+                window = MainWindow()
+                store = NoteStore(Path(directory))
+                notebook = store.create_notebook("Book")
+                page = store.create_page(notebook, "Note")
+                self.assertTrue(window.open_notebook_path(notebook))
+                window._select_path(page)
+                plugin = extension_dir / "example"
+                plugin.mkdir()
+                (plugin / "helper.py").write_text("TITLE = 'Runtime extension'\n", encoding="utf-8")
+                (plugin / "__init__.py").write_text(
+                    "from .helper import TITLE\n"
+                    "def activate(api):\n"
+                    "    menu = api.add_menu(TITLE)\n"
+                    "    api.add_menu_action(menu, 'Insert', lambda: api.editor.insertPlainText('runtime'), "
+                    "page_required=True)\n", encoding="utf-8",
+                )
+                extensions_menu = next(
+                    action.menu() for action in window.menuBar().actions() if action.text() == "Extensions"
+                )
+                action = next(item for item in extensions_menu.actions() if item.text() == "Load new extensions")
+                action.trigger()
+                self.assertEqual(sum(item.text() == "Runtime extension" for item in window.menuBar().actions()), 1)
+                self.assertIn("Loaded 1", window.statusBar().currentMessage())
+                runtime_menu = next(item.menu() for item in window.menuBar().actions() if item.text() == "Runtime extension")
+                insert = runtime_menu.actions()[0]
+                self.assertTrue(insert.isEnabled())
+                insert.trigger()
+                self.assertIn("runtime", window.editor.toPlainText())
+                action.trigger()
+                self.assertEqual(sum(item.text() == "Runtime extension" for item in window.menuBar().actions()), 1)
+                self.assertIn("Loaded 0", window.statusBar().currentMessage())
+                invalid = extension_dir / "invalid"
+                invalid.mkdir()
+                with patch.object(window, "_error") as error:
+                    action.trigger()
+                error.assert_called_once()
+                self.assertIn("__init__.py", str(error.call_args.args[1]))
+                self.assertIn("1 extension(s) failed", window.statusBar().currentMessage())
+                (invalid / "__init__.py").write_text(
+                    "def activate(api):\n    api.add_menu('Fixed extension')\n", encoding="utf-8",
+                )
+                action.trigger()
+                self.assertIn("Fixed extension", [item.text() for item in window.menuBar().actions()])
+                self.assertIn("Loaded 1", window.statusBar().currentMessage())
+                window.close()
+
+    def test_extension_directory_for_packaged_platforms(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for platform, executable, expected in (
+                ("win32", root / "Skriptora" / "Skriptora.exe", root / "Skriptora" / "extensions"),
+                ("linux", root / "Skriptora" / "Skriptora", root / "Skriptora" / "extensions"),
+                ("darwin", root / "Skriptora.app" / "Contents" / "MacOS" / "Skriptora", root / "extensions"),
+            ):
+                with self.subTest(platform=platform), \
+                        patch("skriptora.extensions.sys.frozen", True, create=True), \
+                        patch("skriptora.extensions.sys.platform", platform), \
+                        patch("skriptora.extensions.sys.executable", str(executable)):
+                    self.assertEqual(extension_directory(), expected)
+
+    def test_runtime_load_reports_missing_extension_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            missing = Path(directory) / "missing"
+            with patch("skriptora.extensions.extension_directory", return_value=missing):
+                window = MainWindow()
+                with patch.object(window, "_error") as error:
+                    window.load_extensions()
+                error.assert_called_once()
+                self.assertIn(str(missing), str(error.call_args.args[1]))
+                window.close()
+
+    def test_latex_toolbar_inserts_at_selection_and_requires_page(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            store = NoteStore(root)
+            notebook = store.create_notebook("Notebook")
+            page = store.create_page(notebook, "Note")
+            window = MainWindow()
+            action = next(action for action in window.toolbar.actions() if action.text() == "Insert LaTeX formula")
+            self.assertFalse(action.isEnabled())
+            self.assertFalse(action.icon().isNull())
+            self.assertTrue(window.open_notebook_path(notebook))
+            window._select_path(page)
+            self.assertTrue(action.isEnabled())
+            window.editor.setPlainText("before replace after")
+            cursor = window.editor.textCursor()
+            cursor.setPosition(7)
+            cursor.setPosition(14, QTextCursor.MoveMode.KeepAnchor)
+            window.editor.setTextCursor(cursor)
+            next(item for item in action.menu().actions() if item.text() == "Fraction").trigger()
+            self.assertEqual(window.editor.toPlainText(), r"before \frac{a}{b} after")
+            window.editor.undo()
+            self.assertEqual(window.editor.toPlainText(), "before replace after")
+            window._reset_document()
+            self.assertFalse(action.isEnabled())
+            window.close()
+
+    def test_extension_lifecycle_events_report_success_and_export_source(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            window = MainWindow()
+            api = window.extensions._extensions[0]
+            events = []
+            names = (
+                "notebook_created", "notebook_opened", "page_created", "page_opened",
+                "page_saved", "page_exported", "notebook_exported",
+            )
+            for name in names:
+                api.on_event(name, events.append)
+            with patch.object(QFileDialog, "getExistingDirectory", return_value=str(root)), \
+                    patch.object(QInputDialog, "getText", return_value=("Book", True)):
+                window.create_notebook()
+            notebook = root / "Book"
+            self.assertEqual([(event.name, event.notebook) for event in events], [
+                ("notebook_created", notebook), ("notebook_opened", notebook),
+            ])
+            with patch.object(QInputDialog, "getText", return_value=("First", True)):
+                window.create_page()
+            first = notebook / "First.md"
+            self.assertEqual([event.name for event in events[-2:]], ["page_created", "page_opened"])
+            self.assertEqual(events[-1].page, first)
+            window.editor.insertPlainText("changed")
+            self.assertTrue(window.save_current())
+            self.assertEqual((events[-1].name, events[-1].page), ("page_saved", first))
+            count = len(events)
+            self.assertTrue(window.save_current())
+            self.assertEqual(len(events), count)
+            with patch.object(QFileDialog, "getSaveFileName", return_value=("", "")):
+                window.export_notebook()
+            self.assertEqual(len(events), count)
+            archive = root / "backup.zip"
+            with patch.object(QFileDialog, "getSaveFileName", return_value=(str(archive), "")):
+                window.export_notebook()
+            self.assertEqual((events[-1].name, events[-1].destination), ("notebook_exported", archive))
+            second = window.store.create_page(notebook, "Second")
+            window.refresh_documents()
+            pdf = root / "export.pdf"
+            with patch.object(QFileDialog, "getSaveFileName", return_value=(str(pdf), "")):
+                window.export_pdf()
+            window._select_path(second)
+            self.wait_for_export(window)
+            exported = [event for event in events if event.name == "page_exported"]
+            self.assertEqual(len(exported), 1)
+            self.assertEqual((exported[0].notebook, exported[0].page, exported[0].destination),
+                             (notebook, first, pdf))
+            self.assertTrue(pdf.is_file())
+            window.close()
+
+    def test_extension_event_unsubscribe_and_callback_failure(self):
+        window = MainWindow()
+        api = window.extensions._extensions[0]
+        events = []
+        unsubscribe = api.on_event("notebook_opened", events.append)
+        with self.assertRaises(ValueError):
+            api.on_event("unknown", events.append)
+        def fail(_event):
+            raise ValueError("callback failed")
+        api.on_event("notebook_opened", fail)
+        with tempfile.TemporaryDirectory() as directory, patch.object(window, "_error") as error:
+            self.assertTrue(window.open_notebook_path(Path(directory)))
+            error.assert_called_once()
+            self.assertIn("callback failed", str(error.call_args.args[1]))
+            unsubscribe()
+            unsubscribe()
+            self.assertTrue(window.open_notebook_path(Path(directory)))
+            self.assertEqual(len(events), 1)
+        window.close()
+
+    def test_save_callback_edits_are_not_discarded_by_page_switch(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            store = NoteStore(root)
+            notebook = store.create_notebook("Book")
+            first = store.create_page(notebook, "First")
+            second = store.create_page(notebook, "Second")
+            window = MainWindow()
+            self.assertTrue(window.open_notebook_path(notebook))
+            window._select_path(first)
+            unsubscribe = window.extensions._extensions[0].on_event(
+                "page_saved", lambda event: window.editor.insertPlainText(" from extension")
+            )
+            window.editor.insertPlainText("draft")
+            window._select_path(second)
+            self.assertEqual(window.current_page, first)
+            self.assertTrue(window.dirty)
+            self.assertIn("from extension", window.editor.toPlainText())
+            unsubscribe()
+            window.close()
 
     def test_note_preview_image_and_pdf(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -565,6 +961,66 @@ $$"""
                 for x, y in margin_pixels
                 for color in [rendered.pixelColor(x, y)]
             ), "Die Formel oder Überschrift ragt in den Seitenrand")
+            window.close()
+
+    def test_long_matrix_steps_use_available_pdf_space(self):
+        matrix = r"\begin{pmatrix}0 & 3 & -2 & | & 1 & 0 & 0 \\ 1 & -1 & 0 & | & 0 & 1 & 0 \\ 2 & 0 & -2 & | & 0 & 0 & 1\end{pmatrix}"
+        steps = [matrix]
+        for index in range(1, 10):
+            steps.append(f"z_1 \\to z_1 + {index}z_2")
+            steps.append(matrix)
+        source = "\n\n".join(f"Earlier paragraph {i}." for i in range(10))
+        source += "\n\n### Aufgabe 3\n\n$$\n" + " \\\\\n\\\\\n".join(steps) + "\n$$\n\nEnd of calculation."
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            store = NoteStore(root)
+            notebook = store.create_notebook("Math")
+            page = store.create_page(notebook, "Note")
+            window = MainWindow()
+            self.assertTrue(window.open_notebook_path(notebook))
+            window._select_path(page)
+            window.editor.setPlainText(source)
+            print_view = window._new_web_view()
+            self.assertEqual(self.wait_for(
+                print_view.loadFinished,
+                lambda: print_view.setHtml(window.renderer.render(source, paginate_math=True), window._base_url()),
+            ), [True])
+            self.wait_for_math(print_view)
+            result = json.loads(self.javascript(print_view, """JSON.stringify({
+                errors: document.querySelectorAll('.math-error').length,
+                formulas: document.querySelectorAll('mjx-container > svg').length,
+                matrices: document.querySelectorAll('g[data-mml-node="mtable"]').length
+            })"""))
+            self.assertEqual(result, {"errors": 0, "formulas": len(steps), "matrices": 10})
+            print_view.deleteLater()
+            pdf = root / "steps.pdf"
+            with patch.object(QFileDialog, "getSaveFileName", return_value=(str(pdf), "")), \
+                    patch.object(QMessageBox, "critical") as error:
+                window.export_pdf()
+                self.wait_for_export(window)
+                error.assert_not_called()
+            document = QPdfDocument()
+            self.assertEqual(document.load(str(pdf)), QPdfDocument.Error.None_)
+            self.assertGreater(document.pageCount(), 1)
+            heading_page = next(
+                index for index in range(document.pageCount())
+                if "Aufgabe 3" in document.getAllText(index).text()
+            )
+            text = document.getAllText(heading_page).text()
+            heading = document.getSelectionAtIndex(heading_page, text.index("Aufgabe 3"), len("Aufgabe 3"))
+            start_y = int(heading.boundingRectangle().bottom() * 1131 / document.pagePointSize(heading_page).height()) + 15
+            rendered = document.render(heading_page, QSize(800, 1131))
+            ink = sum(
+                1 for y in range(start_y, 1040, 2) for x in range(100, 700, 2)
+                for color in [rendered.pixelColor(x, y)]
+                if color.alpha() > 80 and color.value() < 150
+            )
+            self.assertGreater(ink, 200, "Die erste Seite bleibt unter der Überschrift leer")
+            self.assertIn("End of calculation.", "".join(
+                document.getAllText(index).text() for index in range(document.pageCount())
+            ))
+            document.close()
+            del document
             window.close()
 
     def test_pdf_waits_for_math_and_reports_load_failure(self):

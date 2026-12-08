@@ -1,6 +1,7 @@
 """Markdown und mathematisches LaTeX für die Vorschau aufbereiten."""
 
 from html import escape
+import json
 from pathlib import Path
 import re
 
@@ -36,10 +37,11 @@ th, td { border-color: #504b59; }
 _TEX_TOKEN = re.compile(r"\\(?:begin|end)\s*\{([^{}]+)\}|\\\\|\\[a-zA-Z]+|\\[\s\S]|[{}%]")
 
 
-def _has_top_level_linebreak(content: str) -> bool:
+def _top_level_linebreaks(content: str) -> list[tuple[int, int]]:
     brace_depth = 0
     environment_depth = 0
     comment_end = 0
+    breaks = []
     for match in _TEX_TOKEN.finditer(content):
         if match.start() < comment_end:
             continue
@@ -57,16 +59,51 @@ def _has_top_level_linebreak(content: str) -> bool:
         elif token == "}":
             brace_depth = max(0, brace_depth - 1)
         elif token == r"\\" and brace_depth == 0 and environment_depth == 0:
-            return True
-    return False
+            breaks.append((match.start(), match.end()))
+    return breaks
+
+
+def _split_math_steps(content: str) -> list[str]:
+    # These commands can carry state or delimiters across otherwise separate rows.
+    if re.search(
+        r"\\(?:left|right|def|gdef|edef|xdef|newcommand|renewcommand|let|"
+        r"tag|label|ref|eqref|require|DeclareMathOperator|global|setcounter|"
+        r"color|definecolor|displaystyle|textstyle|scriptstyle|scriptscriptstyle)\b", content,
+    ):
+        return [content]
+    breaks = _top_level_linebreaks(content)
+    parts = []
+    start = 0
+    index = 0
+    while index + 1 < len(breaks):
+        first, second = breaks[index], breaks[index + 1]
+        if not content[first[1]:second[0]].strip():
+            part = content[start:first[0]].strip()
+            if part:
+                parts.append(part)
+            start = second[1]
+            index += 2
+        else:
+            index += 1
+    tail = content[start:].strip()
+    if tail:
+        parts.append(tail)
+    return parts if len(parts) > 1 else [content]
 
 
 def _render_math(content: str, options: dict) -> str:
     display = bool(options.get("display_mode"))
-    multiline = display and _has_top_level_linebreak(content)
+    multiline = display and bool(_top_level_linebreaks(content))
+    parts = _split_math_steps(content) if display else [content]
+    split_attribute = (
+        ' data-steps="' + escape(json.dumps([
+            {"source": part, "multiline": bool(_top_level_linebreaks(part))} for part in parts
+        ], ensure_ascii=False), quote=True) + '"'
+        if len(parts) > 1 else ""
+    )
     return (
         f'<span class="math-source" data-display="{str(display).lower()}" '
-        f'data-multiline="{str(multiline).lower()}">{escape(content)}</span>'
+        f'data-multiline="{str(multiline).lower()}"{split_attribute}>{escape(content)}</span>'
     )
 
 
@@ -88,7 +125,9 @@ class NoteRenderer:
             .use(dollarmath_plugin, renderer=_render_math)
         )
 
-    def render(self, text: str, *, dark: bool = False, source_positions: bool = False) -> str:
+    def render(
+        self, text: str, *, dark: bool = False, source_positions: bool = False, paginate_math: bool = False,
+    ) -> str:
         if source_positions:
             env: dict = {}
             tokens = self.markdown.parse(text, env)
@@ -110,6 +149,7 @@ class NoteRenderer:
         return (
             '<!doctype html><html lang="en"><head><meta charset="utf-8">'
             f"<style>{STYLE}{DARK_STYLE if dark else ''}</style>"
+            f"<script>window.skriptoraPaginateMath = {str(paginate_math).lower()};</script>"
             '<script>window.MathJax = {startup: {typeset: false}, svg: {fontCache: "local"}};</script>'
             f'<script src="{self.mathjax_url}"></script></head><body>{content}'
             f'<script src="{self.loader_url}" onerror="'

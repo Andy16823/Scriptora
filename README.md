@@ -53,6 +53,11 @@ another operating system, recreate `.venv` for that system.
    are highlighted. The preview on the right roughly follows the editor position
    while editing and scrolling; you can also scroll the preview independently.
    Use **View → Show preview** (`Ctrl+Shift+P`) to hide or restore it.
+   Enable **View → Show PDF page layout** to see actual A4 pages using the
+   same layout and margins as PDF export. It updates after a short pause while
+   typing; the continuous preview remains available when the option is off.
+   The page layout is generated locally and may take longer for large notes;
+   scroll it independently of the editor.
 3. **Insert image** copies an image to the notebook's `assets` folder and inserts
    a relative Markdown reference at the cursor, so the image remains available
    when the notebook is exported as ZIP and extracted elsewhere.
@@ -108,9 +113,74 @@ Formulas between `$...$` and `$$...$$` are rendered locally with MathJax. In
 displayed formulas, `\\` creates a line break; line breaks inside a matrix such
 as `pmatrix` remain part of the matrix. Mathematical LaTeX is supported, but
 **not a complete LaTeX document**, and not every LaTeX command or package.
+For PDF export and page layout preview, top-level empty rows (`\\ \\`) between
+calculation steps allow page breaks; matrices remain intact. Some formulas with
+shared delimiters, definitions or references remain a single block.
 Invalid formulas are reported in the preview. Raw HTML in Markdown is deliberately
 disabled. External changes to an already open page are not automatically reloaded
 and could be overwritten the next time it is saved.
+
+## Extensions
+
+The included formula extension adds an icon to the toolbar with LaTeX templates. A
+template is inserted at the editor cursor and replaces any selected text. Use
+the inline or display formula templates to add the Markdown math delimiters.
+
+Skriptora loads trusted local Python extensions from the `extensions` folder
+next to the application: next to `Skriptora.exe` on Windows, next to the
+`Skriptora` executable on Linux, and next to `Skriptora.app` on macOS. When
+running from a source checkout, use its top-level `extensions` folder. Each
+immediate subfolder is a separate extension with an `__init__.py` defining
+`activate(api)`. Relative imports and extension resources can reside in that
+subfolder. Extensions load in folder-name order at startup. Choose
+**Extensions → Load new extensions** to load added folders while Skriptora is
+running. Already active extensions are not reloaded; restart to pick up their
+changes. Failed extensions can be fixed and retried with the same menu action.
+Extensions previously installed as individual `.py` files in the user
+configuration directory must be moved into separate folders as `__init__.py`
+inside the application `extensions` folder.
+Extensions execute arbitrary Python with the user's full permissions; install
+only code you trust and protect the extension folder from untrusted changes.
+They are not sandboxed.
+
+```python
+def activate(api):
+    insert = next(menu for menu in api.menus() if menu.title() == "Insert")
+    api.add_menu_action(insert, "Insert greeting",
+                        lambda: api.editor.insertPlainText("Hello"),
+                        page_required=True)
+    api.on_editor_change(lambda event: print(event.page, event.cursor_position))
+```
+
+`api.editor` is the current `QPlainTextEdit`. `api.menus()` returns the
+existing top-level Qt menus; `api.add_menu(title)` adds one.
+`api.add_menu_action(menu, title, callback, page_required=False)` adds an
+action. `api.add_toolbar_action(title, icon, callback, page_required=False)`
+adds an icon button, and `api.add_toolbar_menu(title, icon, page_required=False)`
+adds a dropdown menu to populate with `add_menu_action`. Icons are file paths,
+for example a path relative to the extension's `__file__`. Page-required
+actions are enabled only while a Markdown page is open.
+
+`api.on_editor_change(callback)` subscribes to editor text changes and returns
+an unsubscribe function. Its event contains `editor`, `page`, `cursor_position`,
+`selection_start`, and `selection_end`. Positions use Qt's UTF-16 document
+offsets. Programmatic edits also produce events; page loading and clearing do
+not. An extension that modifies text from its callback must prevent recursion
+itself. Loading and callback errors are shown to the user.
+
+`api.on_event(name, callback)` subscribes to a completed operation and returns
+an unsubscribe function. Supported names are `notebook_created`,
+`notebook_opened`, `page_created`, `page_opened`, `page_saved`,
+`page_exported` (PDF), and `notebook_exported` (ZIP). The callback receives an
+event with `name`, `notebook`, `page`, and `destination` paths; `page` and
+`destination` are `None` when not applicable. A save event is emitted only
+when a modified page is actually written, including autosaves. An export event
+is emitted only after a successful export; for PDF it identifies the page
+captured when export started. Creation events occur before the new notebook or
+page is opened. Cancelled and failed operations do not emit success events.
+Callbacks run synchronously on the GUI thread and should not block it. If a
+save callback edits the page again, it remains unsaved and navigation is
+interrupted until those edits are saved.
 
 ## Structure and extension
 
@@ -119,6 +189,8 @@ and could be overwritten the next time it is saved.
 - [rendering.py](skriptora/rendering.py): Markdown and LaTeX rendering and CSS.
 - [preview_sync.js](skriptora/preview_sync.js): Preview position synchronization.
 - [window.py](skriptora/window.py): Qt interface, preview, and PDF export.
+- [extensions.py](skriptora/extensions.py): Extension API and folder loader.
+- [extensions](extensions/): Separately loaded extensions, including LaTeX.
 - [theme.py](skriptora/theme.py): Interface colors and styling.
 - [app.py](skriptora/app.py): Application entry point.
 - [tests](tests/): Storage, rendering, and desktop workflow tests.

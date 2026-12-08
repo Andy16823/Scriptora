@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 from zipfile import ZipFile
 
-from skriptora.rendering import NoteRenderer
+from skriptora.rendering import NoteRenderer, _split_math_steps
 from skriptora.storage import NoteStore, validate_name
 
 
@@ -208,6 +208,21 @@ $$"""
     def test_commented_and_grouped_linebreaks_do_not_split_block(self):
         source = "$$\n\\text{a \\\\ b} % \\\\ ignored\n+ 1\n$$"
         self.assertIn('data-multiline="false"', NoteRenderer().render(source))
+
+    def test_math_steps_split_only_at_top_level_empty_rows(self):
+        matrix = r"\begin{pmatrix} 1 & 2 \\ 3 & 4 \end{pmatrix}"
+        source = matrix + r" \\ \\" + "\n" + r"x = 1 \\ x = 2"
+        self.assertEqual(_split_math_steps(source), [matrix, r"x = 1 \\ x = 2"])
+        for source in (
+            matrix,
+            r"\text{a \\ \\ b}",
+            "a % \\\\\n+ b",
+            r"\left( a \\ \\ b \right)",
+            r"\newcommand{\x}{a} \\ \\ \x",
+            r"\color{red} a \\ \\ b",
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(_split_math_steps(source), [source])
 
     def test_markdown_and_inline_and_block_math(self):
         html = NoteRenderer().render("# Titel\n\nInline $x^2$.\n\n$$\n\\frac{1}{2}\n$$\n")

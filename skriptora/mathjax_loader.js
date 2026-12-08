@@ -33,7 +33,23 @@ function reportMathError(error) {
                 source.textContent = "LaTeX error: " + (error.getAttribute("data-mjx-error") || "Invalid formula")
                     + " — " + text;
             } else {
-                source.replaceWith(output);
+                let steps = null;
+                if (window.skriptoraPaginateMath && source.dataset.steps) {
+                    steps = [];
+                    for (const part of JSON.parse(source.dataset.steps)) {
+                        const partLatex = part.multiline
+                            ? "\\begin{gathered}\n" + part.source + "\n\\end{gathered}"
+                            : part.source;
+                        const step = await MathJax.tex2svgPromise(partLatex, {display: true});
+                        if (step.querySelector('[data-mml-node="merror"]')) {
+                            steps = null;
+                            break;
+                        }
+                        steps.push(step);
+                    }
+                }
+                if (window.skriptoraMathState !== "pending") return;
+                source.replaceWith(...(steps || [output]));
             }
         }
         if (window.skriptoraMathState === "pending") {

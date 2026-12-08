@@ -56,6 +56,17 @@ jobs:
           --add-data "skriptora/preview_sync.js${{ matrix.data_separator }}skriptora"
           skriptora/__main__.py
 
+      - name: Include extensions
+        run: >-
+          python -c "import shutil, sys; from pathlib import Path;
+          target = Path('dist/macos-release') if sys.platform == 'darwin' else Path('dist/Skriptora');
+          target.mkdir(parents=True, exist_ok=True);
+          shutil.copytree('extensions', target / 'extensions', ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))"
+
+      - name: Prepare macOS application
+        if: runner.os == 'macOS'
+        run: python -c "import shutil; shutil.copytree('dist/Skriptora.app', 'dist/macos-release/Skriptora.app', symlinks=True)"
+
       - name: Archive Windows package
         if: runner.os == 'Windows'
         run: Compress-Archive -Path dist\Skriptora -DestinationPath dist\Skriptora-windows-x64.zip
@@ -66,7 +77,7 @@ jobs:
 
       - name: Archive macOS package
         if: runner.os == 'macOS'
-        run: ditto -c -k --sequesterRsrc --keepParent dist/Skriptora.app dist/Skriptora-macos.zip
+        run: ditto -c -k --sequesterRsrc dist/macos-release dist/Skriptora-macos.zip
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4

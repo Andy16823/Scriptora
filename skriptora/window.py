@@ -3,10 +3,14 @@
 import os
 from pathlib import Path
 import time
+from typing import Callable
 from urllib.parse import quote
 from zipfile import LargeZipFile
 
-from PySide6.QtCore import QCoreApplication, QEvent, QMarginsF, QPoint, QSettings, QSize, Qt, QTimer, QUrl
+from PySide6.QtCore import (
+    QByteArray, QBuffer, QCoreApplication, QEvent, QIODevice, QMarginsF, QPoint, QSettings, QSize,
+    Qt, QTimer, QUrl,
+)
 from PySide6.QtGui import (
     QAction, QCloseEvent, QColor, QDesktopServices, QIcon, QKeySequence, QPageLayout, QPageSize,
 )
@@ -21,6 +25,7 @@ from PySide6.QtWidgets import (
 )
 
 from .highlighting import MarkdownHighlighter
+from .extensions import ExtensionEvent, ExtensionManager
 from .rendering import NoteRenderer
 from .storage import NoteStore
 from .theme import DARK_THEME
@@ -49,6 +54,11 @@ class MainWindow(QMainWindow):
         self.current_item: QTreeWidgetItem | None = None
         self.dirty = False
         self.print_view: QWebEngineView | None = None
+        self.page_preview_view: QWebEngineView | None = None
+        self.page_preview_document: QPdfDocument | None = None
+        self.page_preview_buffer: QBuffer | None = None
+        self.page_preview_source: Path | None = None
+        self.page_preview_revision = 0
         self.setWindowTitle("Skriptora")
         icon_path = Path(__file__).parent / "icons" / "skriptora.svg"
         if not icon_path.is_file():
@@ -61,6 +71,8 @@ class MainWindow(QMainWindow):
         self.save_timer.timeout.connect(self.save_current)
         self.preview_timer = QTimer(self, singleShot=True, interval=300)
         self.preview_timer.timeout.connect(self.update_preview)
+        self.extensions = ExtensionManager(self)
+        self.extensions.load_local()
         self._set_page_enabled(False)
         self._set_notebook_enabled(False)
         self._show_empty_preview()
@@ -106,6 +118,9 @@ class MainWindow(QMainWindow):
         self.preview_action.setCheckable(True)
         self.preview_action.setChecked(True)
         self.preview_action.setShortcut(QKeySequence("Ctrl+Shift+P"))
+        self.page_preview_action = QAction("Show PDF page layout", self)
+        self.page_preview_action.setCheckable(True)
+        self.page_preview_action.toggled.connect(self._toggle_page_preview)
         file_menu = self.menuBar().addMenu("File")
         file_menu.addAction(self.new_notebook_action)
         file_menu.addAction(self.open_notebook_action)
@@ -128,8 +143,12 @@ class MainWindow(QMainWindow):
         insert_menu.addAction(self.image_action)
         view_menu = self.menuBar().addMenu("View")
         view_menu.addAction(self.preview_action)
+        view_menu.addAction(self.page_preview_action)
+        extensions_menu = self.menuBar().addMenu("Extensions")
+        extensions_menu.addAction(self._action("Load new extensions", self.load_extensions))
 
         toolbar = QToolBar("Tools", self)
+        self.toolbar = toolbar
         toolbar.setMovable(False)
         toolbar.setObjectName("mainToolbar")
         toolbar.setIconSize(QSize(18, 18))
@@ -203,7 +222,20 @@ class MainWindow(QMainWindow):
         preview_layout.addWidget(preview_label)
         self.preview = self._new_web_view()
         self.preview.loadFinished.connect(self._preview_loaded)
-        preview_layout.addWidget(self.preview, 1)
+        self.preview_stack = QStackedWidget()
+        self.preview_stack.addWidget(self.preview)
+        page_preview_pane = QWidget()
+        page_preview_layout = QVBoxLayout(page_preview_pane)
+        page_preview_layout.setContentsMargins(0, 0, 0, 0)
+        self.page_preview_message = QLabel("Select a page to see the PDF layout.")
+        self.page_preview_message.setWordWrap(True)
+        page_preview_layout.addWidget(self.page_preview_message)
+        self.page_preview_pdf = QPdfView()
+        self.page_preview_pdf.setPageMode(QPdfView.PageMode.MultiPage)
+        self.page_preview_pdf.setZoomMode(QPdfView.ZoomMode.FitToWidth)
+        page_preview_layout.addWidget(self.page_preview_pdf, 1)
+        self.preview_stack.addWidget(page_preview_pane)
+        preview_layout.addWidget(self.preview_stack, 1)
         columns.addWidget(self.preview_pane)
         self.preview_action.toggled.connect(self.preview_pane.setVisible)
         columns.setSizes([500, 500])
@@ -234,6 +266,13 @@ class MainWindow(QMainWindow):
         layout.setSizes([260, 1090])
         self.setCentralWidget(layout)
 
+    def load_extensions(self) -> None:
+        loaded, failed = self.extensions.load_local(missing_ok=False)
+        message = f"Loaded {loaded} new extension(s)."
+        if failed:
+            message += f" {failed} extension(s) failed to load."
+        self.statusBar().showMessage(message, 5000)
+
     def _new_web_view(self) -> QWebEngineView:
         view = QWebEngineView(self)
         view.setPage(PreviewPage(view))
@@ -255,8 +294,10 @@ class MainWindow(QMainWindow):
         self.open_pdf_action.setEnabled(self.current_pdf is not None)
         for action in (self.rename_action, self.duplicate_action, self.delete_action):
             action.setEnabled(self.current_page is not None or self.current_pdf is not None)
+        self.extensions.set_page_enabled(enabled)
 
     def _show_empty_preview(self) -> None:
+        self._invalidate_page_preview(clear=True)
         self.preview.page().setBackgroundColor(QColor("#1e1e24"))
         self.preview.setHtml(self.renderer.render("Select a page to see the preview.", dark=True))
 
@@ -293,6 +334,7 @@ class MainWindow(QMainWindow):
             self.pdf_document = document
             self.pdf_view.setDocument(document)
             self.current_page = None
+            self._invalidate_page_preview(clear=True)
             self.current_pdf = path
             self.current_item = item
             self.preview_timer.stop()
@@ -319,6 +361,8 @@ class MainWindow(QMainWindow):
         self.document_stack.setCurrentIndex(0)
         self._set_page_enabled(True)
         self.update_preview()
+        assert self.notebook is not None
+        self.extensions.emit(ExtensionEvent("page_opened", self.notebook, path))
 
     def _load_pdf(self, path: Path) -> QPdfDocument | None:
         document = QPdfDocument(self)
@@ -491,6 +535,7 @@ class MainWindow(QMainWindow):
         except (OSError, ValueError) as error:
             self._error("Could not create notebook", error)
             return
+        self.extensions.emit(ExtensionEvent("notebook_created", notebook))
         self.open_notebook_path(notebook)
 
     def open_notebook(self) -> None:
@@ -532,6 +577,7 @@ class MainWindow(QMainWindow):
             self._error("Could not export notebook", error)
             return
         self.statusBar().showMessage(f"Notebook exported: {destination}", 5000)
+        self.extensions.emit(ExtensionEvent("notebook_exported", self.notebook, destination=destination))
 
     def open_notebook_path(self, directory: Path) -> bool:
         if not self.save_current():
@@ -567,6 +613,7 @@ class MainWindow(QMainWindow):
         self._show_empty_preview()
         self.settings.setValue("last_notebook", str(directory))
         self.statusBar().showMessage(f"Notebook: {directory}")
+        self.extensions.emit(ExtensionEvent("notebook_opened", directory))
         return True
 
     def create_page(self) -> None:
@@ -577,9 +624,14 @@ class MainWindow(QMainWindow):
             return
         try:
             path = self.store.create_page(self.notebook, name)
-            pages = self.store.documents(self.notebook)
         except (OSError, ValueError) as error:
             self._error("Could not create page", error)
+            return
+        self.extensions.emit(ExtensionEvent("page_created", self.notebook, path))
+        try:
+            pages = self.store.documents(self.notebook)
+        except OSError as error:
+            self._error("Could not refresh file list", error)
             return
         self._refresh_tree(pages, self.current_pdf or self.current_page)
         self._select_path(path)
@@ -619,6 +671,7 @@ class MainWindow(QMainWindow):
     def _text_changed(self) -> None:
         if self.current_page is None:
             return
+        self._invalidate_page_preview()
         self.dirty = True
         self.statusBar().showMessage("Unsaved changes")
         self.save_timer.start()
@@ -635,7 +688,9 @@ class MainWindow(QMainWindow):
             return False
         self.dirty = False
         self.statusBar().showMessage("Saved", 3000)
-        return True
+        assert self.notebook is not None
+        self.extensions.emit(ExtensionEvent("page_saved", self.notebook, self.current_page))
+        return not self.dirty
 
     def _base_url(self) -> QUrl:
         assert self.current_page is not None
@@ -643,6 +698,9 @@ class MainWindow(QMainWindow):
 
     def update_preview(self) -> None:
         if self.current_page is not None:
+            if self.page_preview_action.isChecked():
+                self._start_page_preview()
+                return
             self.preview.setHtml(
                 self.renderer.render(self.editor.toPlainText(), dark=True, source_positions=True),
                 self._base_url(),
@@ -653,13 +711,108 @@ class MainWindow(QMainWindow):
             self._sync_preview()
 
     def _sync_preview(self) -> None:
-        if self.current_page is None:
+        if self.current_page is None or self.page_preview_action.isChecked():
             return
         line = self.editor.firstVisibleBlock().blockNumber()
         total = self.editor.document().blockCount()
         self.preview.page().runJavaScript(
             f"if (window.skriptoraScrollToLine) window.skriptoraScrollToLine({line}, {total});"
         )
+
+    def _toggle_page_preview(self, enabled: bool) -> None:
+        self._invalidate_page_preview(clear=True)
+        self.preview_stack.setCurrentIndex(1 if enabled else 0)
+        if self.current_page is not None:
+            self.update_preview()
+
+    def _invalidate_page_preview(self, *, clear: bool = False) -> None:
+        self.page_preview_revision += 1
+        if self.page_preview_view is not None:
+            self.page_preview_view.deleteLater()
+            self.page_preview_view = None
+        if clear:
+            self.page_preview_pdf.setDocument(None)
+            if self.page_preview_document is not None:
+                self.page_preview_document.close()
+                self.page_preview_document.deleteLater()
+                self.page_preview_document = None
+            if self.page_preview_buffer is not None:
+                self.page_preview_buffer.close()
+                self.page_preview_buffer.deleteLater()
+                self.page_preview_buffer = None
+            self.page_preview_source = None
+            self.page_preview_message.setText("Select a page to see the PDF layout.")
+        elif self.page_preview_action.isChecked():
+            self.page_preview_message.setText("Updating PDF page layout …")
+
+    def _start_page_preview(self) -> None:
+        self._invalidate_page_preview(clear=self.page_preview_source != self.current_page)
+        revision = self.page_preview_revision
+        view = self._new_web_view()
+        self.page_preview_view = view
+        self.page_preview_message.setText("Updating PDF page layout …")
+
+        def active() -> bool:
+            return self.page_preview_view is view and self.page_preview_revision == revision
+
+        def failed(detail: str) -> None:
+            if active():
+                view.deleteLater()
+                self.page_preview_view = None
+                self.page_preview_message.setText(f"Could not create PDF page layout: {detail}")
+
+        def rendered(data: QByteArray) -> None:
+            if not active():
+                return
+            view.deleteLater()
+            self.page_preview_view = None
+            if data.isEmpty():
+                self.page_preview_message.setText("Could not create PDF page layout: empty PDF.")
+                return
+            buffer = QBuffer(self)
+            buffer.setData(data)
+            if not buffer.open(QIODevice.OpenModeFlag.ReadOnly):
+                buffer.deleteLater()
+                self.page_preview_message.setText("Could not open PDF page layout.")
+                return
+            document = QPdfDocument(self)
+            document.load(buffer)
+            if document.status() != QPdfDocument.Status.Ready:
+                detail = document.error().name
+                document.deleteLater()
+                buffer.close()
+                buffer.deleteLater()
+                self.page_preview_message.setText(f"Could not open PDF page layout: {detail}")
+                return
+            scroll = self.page_preview_pdf.verticalScrollBar().value()
+            old_document = self.page_preview_document
+            old_buffer = self.page_preview_buffer
+            self.page_preview_buffer = buffer
+            self.page_preview_document = document
+            self.page_preview_source = self.current_page
+            self.page_preview_pdf.setDocument(document)
+            self.page_preview_pdf.verticalScrollBar().setValue(scroll)
+            if old_document is not None:
+                old_document.close()
+                old_document.deleteLater()
+            if old_buffer is not None:
+                old_buffer.close()
+                old_buffer.deleteLater()
+            self.page_preview_message.setText("PDF page layout")
+
+        def loaded(ok: bool) -> None:
+            if not active():
+                return
+            if not ok:
+                failed("Could not load the print preview.")
+                return
+            self._poll_math(
+                view, active, lambda: view.page().printToPdf(rendered, self._pdf_layout()),
+                failed, time.monotonic() + 30,
+            )
+
+        view.loadFinished.connect(loaded)
+        view.setHtml(self.renderer.render(self.editor.toPlainText(), paginate_math=True), self._base_url())
 
     def insert_image(self) -> None:
         if self.current_page is None or self.store is None:
@@ -689,12 +842,17 @@ class MainWindow(QMainWindow):
             return
         if not filename.lower().endswith(".pdf"):
             filename += ".pdf"
+        page = self.current_page
+        assert self.notebook is not None
+        notebook = self.notebook
         self.print_view = self._new_web_view()
         self.pdf_action.setEnabled(False)
         self.statusBar().showMessage("Creating PDF ...")
         self.print_view.loadFinished.connect(lambda ok: self._print_loaded(ok, filename))
-        self.print_view.page().pdfPrintingFinished.connect(self._print_finished)
-        self.print_view.setHtml(self.renderer.render(self.editor.toPlainText()), self._base_url())
+        self.print_view.page().pdfPrintingFinished.connect(
+            lambda filename, success: self._print_finished(filename, success, notebook, page)
+        )
+        self.print_view.setHtml(self.renderer.render(self.editor.toPlainText(), paginate_math=True), self._base_url())
 
     def _print_loaded(self, ok: bool, filename: str) -> None:
         if not ok:
@@ -705,37 +863,52 @@ class MainWindow(QMainWindow):
         self._wait_for_math(self.print_view, filename, time.monotonic() + 30)
 
     def _wait_for_math(self, view: QWebEngineView, filename: str, deadline: float) -> None:
-        if self.print_view is not view:
-            return
+        def failed(detail: str) -> None:
+            self._finish_export()
+            QMessageBox.critical(self, "PDF export", f"Could not render formulas: {detail}")
 
+        self._poll_math(
+            view, lambda: self.print_view is view,
+            lambda: view.page().printToPdf(filename, self._pdf_layout()), failed, deadline,
+        )
+
+    @staticmethod
+    def _pdf_layout() -> QPageLayout:
+        return QPageLayout(
+            QPageSize(QPageSize.PageSizeId.A4),
+            QPageLayout.Orientation.Portrait,
+            QMarginsF(20, 20, 20, 20),
+            QPageLayout.Unit.Millimeter,
+        )
+
+    def _poll_math(
+        self, view: QWebEngineView, active: Callable[[], bool], ready: Callable[[], None],
+        failed: Callable[[str], None], deadline: float,
+    ) -> None:
+        if not active():
+            return
         def checked(state: str) -> None:
-            if self.print_view is not view:
+            if not active():
                 return
             if state == "ready":
-                layout = QPageLayout(
-                    QPageSize(QPageSize.PageSizeId.A4),
-                    QPageLayout.Orientation.Portrait,
-                    QMarginsF(20, 20, 20, 20),
-                    QPageLayout.Unit.Millimeter,
-                )
-                view.page().printToPdf(filename, layout)
+                ready()
             elif state == "pending" and time.monotonic() < deadline:
-                QTimer.singleShot(50, lambda: self._wait_for_math(view, filename, deadline))
+                QTimer.singleShot(50, lambda: self._poll_math(view, active, ready, failed, deadline))
             else:
-                self._finish_export()
                 detail = state if state != "pending" else "Timed out."
-                QMessageBox.critical(self, "PDF export", f"Could not render formulas: {detail}")
+                failed(detail)
 
         view.page().runJavaScript(
             "window.skriptoraMathState || 'error: MathJax loader is missing.'", checked
         )
 
-    def _print_finished(self, filename: str, success: bool) -> None:
+    def _print_finished(self, filename: str, success: bool, notebook: Path, page: Path) -> None:
         self._finish_export()
         if success:
             self.statusBar().showMessage(f"PDF saved: {filename}", 5000)
             if self.notebook is not None and Path(filename).parent.resolve() == self.notebook:
                 self.refresh_documents()
+            self.extensions.emit(ExtensionEvent("page_exported", notebook, page, Path(filename)))
         else:
             QMessageBox.critical(self, "PDF export", f"Could not save the PDF file:\n{filename}")
 
@@ -753,6 +926,7 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "PDF export", "Please wait until the PDF export is complete.")
             event.ignore()
         elif self.save_current():
+            self._invalidate_page_preview(clear=True)
             self._clear_pdf()
             event.accept()
         else:
